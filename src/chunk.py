@@ -10,13 +10,31 @@ ART = re.compile(r"^Art\. (\d+[a-z]*)\.\s*(.*)")
 DZIAL = re.compile(r"^DZIAŁ ([IVXL]+[a-z]*)\s*$")
 ROZDZ = re.compile(r"^Rozdział (\d+[a-z]*)\s*$")
 PAGE_HEADER = re.compile(r"^Dziennik Ustaw – \d+ – Poz\. 1079\s*$")
-FOOTNOTE = re.compile(r"^\d+\)\s+(Niniejsza ustawa|Ze zmianami|Zmiany tekstu)")
+FOOTNOTE = re.compile(
+    r"^(\d+|[IVXL]+)\)\s+(W brzmieniu|W tym brzmieniu|Wprowadzenie do wyliczenia|Dodan[yae]|Ze zmian|Przez art\.|Uchylon[yae] przez|Utracił|Zmiany|Niniejsza|.*odnośnik)"
+)
+FOOTNOTE_REF = re.compile(r"(?<=\.)\d{1,3}\)(?=\s)")
+
+
+def strip_footnotes(lines: list[str]) -> list[str]:
+    # footnotes sit at the page bottom: drop from the first footnote line to the next page header
+    out, in_footnotes = [], False
+    for line in lines:
+        s = line.strip()
+        if PAGE_HEADER.match(s):
+            in_footnotes = False
+            continue
+        if FOOTNOTE.match(s):
+            in_footnotes = True
+        if not in_footnotes and s:
+            out.append(FOOTNOTE_REF.sub("", line.rstrip()))
+    return out
 
 
 def main() -> None:
     lines = RAW.read_text().splitlines()
     start = next(i for i, l in enumerate(lines) if l.strip() == "USTAWA")
-    lines = [l.rstrip() for l in lines[start:] if l.strip() and not PAGE_HEADER.match(l.strip())]
+    lines = strip_footnotes(lines[start:])
 
     articles, cur = [], None
     dzial = rozdzial = None
@@ -40,27 +58,30 @@ def main() -> None:
             cur = {"art": m.group(1), "dzial": dzial, "rozdzial": rozdzial, "text": [s]}
             articles.append(cur)
             continue
-        if cur and not FOOTNOTE.match(s):
+        if cur:
             cur["text"].append(s)
 
-    chunks, repealed = [], 0
+    chunks, repealed, seen = [], 0, {}
     for a in articles:
         for ust, body in split_ustepy(a["text"]):
             if UCHYLONY.fullmatch(body):
                 repealed += 1
                 continue
-            chunks.append({"art": a["art"], "ust": ust, "dzial": a["dzial"], "rozdzial": a["rozdzial"], "text": body})
+            # the act prints some provisions twice: current wording, then the pending amendment
+            key = (a["art"], ust)
+            seen[key] = seen.get(key, 0) + 1
+            chunks.append({"art": a["art"], "ust": ust, "version": seen[key], "dzial": a["dzial"], "rozdzial": a["rozdzial"], "text": body})
 
     with OUT.open("w") as f:
         for c in chunks:
             f.write(json.dumps(c, ensure_ascii=False) + "\n")
 
-    keys = [(c["art"], c["ust"]) for c in chunks]
+    keys = [(c["art"], c["ust"], c["version"]) for c in chunks]
     dupes = sorted({k for k in keys if keys.count(k) > 1})
     lengths = sorted(len(c["text"]) for c in chunks)
     print(f"статей: {len(articles)}, кусков: {len(chunks)}, выкинуто uchylonych: {repealed}", file=sys.stderr)
     print(f"длина символов: медиана {lengths[len(lengths)//2]}, макс {lengths[-1]}", file=sys.stderr)
-    print(f"дубли (art, ust): {dupes[:20]}", file=sys.stderr)
+    print(f"дубли: {dupes[:20]}, с двумя редакциями: {sum(c['version'] > 1 for c in chunks)}", file=sys.stderr)
 
 
 UCHYLONY = re.compile(r"(Art\. \S+\.\s*)?(\d+[a-z]*\.\s*)?\(uchylony\)\s*")
