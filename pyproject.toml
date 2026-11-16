@@ -1,0 +1,8 @@
+[project]
+name = "fde-rag"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.12"
+dependencies = [
+    "pypdf>=7.1.0",
+]
