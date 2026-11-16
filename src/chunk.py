@@ -43,19 +43,49 @@ def main() -> None:
         if cur and not FOOTNOTE.match(s):
             cur["text"].append(s)
 
-    with OUT.open("w") as f:
-        for a in articles:
-            text = re.sub(r"-\n(?=[a-ząćęłńóśźż])", "", "\n".join(a["text"]))
-            a["text"] = text
-            a["repealed"] = bool(re.fullmatch(r"Art\. \S+\. \(uchylony\)\s*", text))
-            f.write(json.dumps(a, ensure_ascii=False) + "\n")
+    chunks, repealed = [], 0
+    for a in articles:
+        for ust, body in split_ustepy(a["text"]):
+            if UCHYLONY.fullmatch(body):
+                repealed += 1
+                continue
+            chunks.append({"art": a["art"], "ust": ust, "dzial": a["dzial"], "rozdzial": a["rozdzial"], "text": body})
 
-    nums = [a["art"] for a in articles]
-    dupes = sorted({n for n in nums if nums.count(n) > 1})
-    lengths = sorted(len(a["text"]) for a in articles)
-    print(f"статей: {len(articles)}, уникальных номеров: {len(set(nums))}, уchylonych: {sum(a['repealed'] for a in articles)}", file=sys.stderr)
+    with OUT.open("w") as f:
+        for c in chunks:
+            f.write(json.dumps(c, ensure_ascii=False) + "\n")
+
+    keys = [(c["art"], c["ust"]) for c in chunks]
+    dupes = sorted({k for k in keys if keys.count(k) > 1})
+    lengths = sorted(len(c["text"]) for c in chunks)
+    print(f"статей: {len(articles)}, кусков: {len(chunks)}, выкинуто uchylonych: {repealed}", file=sys.stderr)
     print(f"длина символов: медиана {lengths[len(lengths)//2]}, макс {lengths[-1]}", file=sys.stderr)
-    print(f"дубли номеров: {dupes[:20]}", file=sys.stderr)
+    print(f"дубли (art, ust): {dupes[:20]}", file=sys.stderr)
+
+
+UCHYLONY = re.compile(r"(Art\. \S+\.\s*)?(\d+[a-z]*\.\s*)?\(uchylony\)\s*")
+UST = re.compile(r"^(\d+)([a-z]*)\.\s+\S")
+
+
+def split_ustepy(lines: list[str]) -> list[tuple[str | None, str]]:
+    first = re.sub(r"^Art\. \S+\.\s*", "", lines[0])
+    m = UST.match(first)
+    if not m:
+        return [(None, join(lines))]
+    parts, cur_num, cur_ust, buf = [], int(m.group(1)), m.group(1) + m.group(2), [lines[0]]
+    for line in lines[1:]:
+        m = UST.match(line)
+        # line wraps can start with a number, so a new ustęp must not go backwards
+        if m and int(m.group(1)) >= cur_num:
+            parts.append((cur_ust, join(buf)))
+            cur_num, cur_ust, buf = int(m.group(1)), m.group(1) + m.group(2), []
+        buf.append(line)
+    parts.append((cur_ust, join(buf)))
+    return parts
+
+
+def join(lines: list[str]) -> str:
+    return re.sub(r"-\n(?=[a-ząćęłńóśźż])", "", "\n".join(lines))
 
 
 if __name__ == "__main__":
