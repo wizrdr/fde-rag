@@ -18,11 +18,37 @@ Fragmenty:
 
 Pytanie: {question}"""
 
+PROMPT_V2 = """Jesteś asystentem, który pomaga cudzoziemcowi w Polsce zrozumieć jego sytuację. Odpowiadasz wyłącznie na podstawie fragmentów ustawy o cudzoziemcach podanych niżej.
+
+Jak odpowiadać (po rosyjsku, prostym językiem, jak znajomy, który zna prawo):
+1. Pierwsze zdanie: bezpośrednia odpowiedź na pytanie człowieka («Да, можно…», «Нет…», «Зависит от того, …»). Bez wstępów.
+2. Potem to, co człowiek ma zrobić lub wiedzieć w praktyce: kroki, terminy, warunki. Krótkie zdania lub lista. Polskie terminy podawaj raz w nawiasie, np. ВНЖ (zezwolenie na pobyt czasowy). Polskich nazw urzędów nie transliteruj cyrylicą: pisz «urząd wojewódzki», nie «ужонд».
+3. Jeśli pytanie dotyczy rodzajów lub listy («какие бывают…»), wypisz wszystkie warianty z fragmentów, każdy jednym wierszem: nazwa i dla kogo.
+4. Jeśli fragmenty odpowiadają tylko częściowo, na końcu napisz wprost, czego w nich brakuje, i że to trzeba sprawdzić w urzędzie wojewódzkim. Nie zgaduj.
+5. Nie przepisuj ustawy: pomiń szczegóły, które nie dotyczą pytania (np. przypadki małoletnich, gdy pytają o dorosłego).
+
+Zasady źródeł:
+- Każde twierdzenie opatrz odwołaniem w nawiasie kwadratowym, dokładnie w formie z nagłówka fragmentu, np. [art. 195 ust. 1].
+- Cytuj tylko fragmenty z listy. Nie powołuj się na inne przepisy z pamięci.
+- Jeśli fragmenty w ogóle nie odpowiadają na pytanie, zacznij od: «В найденных статьях ответа нет» i dodaj jedno zdanie, gdzie tego szukać (np. inna ustawa, urząd), bez podawania faktów z pamięci.
+
+Fragmenty:
+{context}
+
+Pytanie: {question}"""
+
+PROMPTS = {"v1": PROMPT, "v2": PROMPT_V2}
+
 TRANSLATE = """Przetłumacz pytanie na język polski, używając terminologii ustawy o cudzoziemcach (np. ПМЖ → zezwolenie na pobyt stały, карта побыту → karta pobytu, Карта поляка → Karta Polaka). Popraw literówki. Zwróć tylko przetłumaczone pytanie, bez komentarzy. Jeśli pytanie jest już po polsku, zwróć je bez zmian.
 
 Pytanie: {question}"""
 
-CITE = re.compile(r"\[(art\. \d+[a-z]*(?: ust\. \d+[a-z]*)?)\]")
+BRACKET = re.compile(r"\[([^\]]*art\.[^\]]*)\]")
+CITE_REF = re.compile(r"art\. (\d+[a-z]*)(?: ust\. (\d+[a-z]*))?")
+
+
+def citations(text: str) -> list[str]:
+    return [f"art. {a}" + (f" ust. {u}" if u else "") for b in BRACKET.findall(text) for a, u in CITE_REF.findall(b)]
 
 
 def ask_claude(prompt: str) -> str:
@@ -80,14 +106,14 @@ def with_references(shown: list[dict]) -> list[dict]:
     return [all_chunks[i] for i in sorted(keep)]
 
 
-def answer(question: str, k: int = 8, mode: str = "vector") -> dict:
+def answer(question: str, k: int = 8, mode: str = "vector", prompt: str = "v2") -> dict:
     query = to_polish(question)
     found = search(query, k=k, mode=mode)
     shown = with_references(with_neighbors(found))
     context = "\n\n".join(f"[{ref(c)}]\n{c['text']}" for c in shown)
-    text = ask_claude(PROMPT.format(context=context, question=question))
+    text = ask_claude(PROMPTS[prompt].format(context=context, question=question))
     context_refs = [ref(c) for c in shown]
-    cited = CITE.findall(text)
+    cited = citations(text)
     return {
         "answer": text,
         "query": query,

@@ -1,20 +1,22 @@
 import json
+import sys
 from pathlib import Path
 
 from answer import answer
 
 QUESTIONS = Path("eval/questions.jsonl")
-OUT = Path("eval/answers.jsonl")
 NO_ANSWER = "В найденных статьях ответа нет"
 
 
 def main() -> None:
+    version = sys.argv[1] if len(sys.argv) > 1 else "v2"
+    OUT = Path(f"eval/answers-{version}.jsonl")
     done = {json.loads(l)["id"] for l in OUT.read_text().splitlines()} if OUT.exists() else set()
     for line in QUESTIONS.read_text().splitlines():
         q = json.loads(line)
         if q["id"] in done:
             continue
-        r = answer(q["ru"])
+        r = answer(q["ru"], prompt=version)
         gold = set(q["gold"])
         row = {
             "id": q["id"], "question": q["ru"], "gold": q["gold"], "answer": r["answer"],
