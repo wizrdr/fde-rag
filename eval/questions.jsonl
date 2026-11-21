@@ -22,3 +22,10 @@
 {"id": 22, "group": "general", "gold": ["art. 195 ust. 1"], "ru": "Кто может получить ПМЖ в Польше?", "pl": "Komu udziela się zezwolenia na pobyt stały?"}
 {"id": 23, "group": "general", "gold": ["art. 195 ust. 4"], "ru": "Какие перерывы в проживании не прерывают срок для ПМЖ?", "pl": "Jakie przerwy w pobycie nie przerywają okresu wymaganego do pobytu stałego?"}
 {"id": 24, "group": "general", "gold": ["art. 242"], "ru": "Можно ли с картой побыту ездить за границу без визы?", "pl": "Czy karta pobytu uprawnia do przekraczania granicy bez wizy?"}
+{"id": 25, "group": "overview", "gold": ["art. 98 ust. 1"], "ru": "Как получить ВНЖ?", "pl": "Jak uzyskać zezwolenie na pobyt czasowy?"}
+{"id": 26, "group": "overview", "gold": ["art. 195 ust. 1", "art. 211 ust. 1", "art. 98 ust. 1", "art. 114 ust. 1", "art. 127", "art. 142 ust. 1", "art. 144 ust. 1", "art. 158 ust. 1", "art. 159 ust. 1"], "ru": "Какие виды ВНЖ и ПМЖ есть?", "pl": "Jakie są rodzaje zezwoleń na pobyt czasowy i stały?"}
+{"id": 27, "group": "overview", "gold": ["art. 58", "art. 60 ust. 1", "art. 59 ust. 1"], "ru": "Какие типы виз есть и для чего?", "pl": "Jakie są rodzaje wiz i w jakich celach się je wydaje?"}
+{"id": 28, "group": "overview", "gold": ["art. 158 ust. 1", "art. 159 ust. 1", "art. 195 ust. 1"], "ru": "Как получить ВНЖ и ПМЖ мужу или жене гражданина Польши или владельца ПМЖ?", "pl": "Jak małżonek obywatela polskiego lub cudzoziemca z pobytem stałym może uzyskać pobyt czasowy lub stały?"}
+{"id": 29, "group": "overview", "gold": ["art. 195 ust. 1", "art. 202 ust. 5", "art. 159 ust. 1"], "ru": "Как дети получают гражданство, ВНЖ и ПМЖ?", "pl": "Jak dzieci cudzoziemców uzyskują pobyt czasowy, pobyt stały lub obywatelstwo?"}
+{"id": 30, "group": "overview", "gold": [], "ru": "Какие способы получения польского гражданства?", "pl": "Jakie są sposoby nabycia obywatelstwa polskiego?"}
+{"id": 31, "group": "overview", "gold": ["art. 114 ust. 1", "art. 64 ust. 1"], "ru": "Какие бывают разрешения на работу и как их получить?", "pl": "Jakie są rodzaje zezwoleń na pracę i jak je uzyskać?"}

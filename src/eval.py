@@ -56,6 +56,7 @@ def in_context(ids: list[int], gold: set[str]) -> bool:
 def main() -> None:
     questions = load_questions()
     tr = translations(questions)
+    questions = [q for q in questions if q["gold"]]
     rows = []
     for q in questions:
         gold = set(q["gold"])
