@@ -16,6 +16,14 @@ Tekst jednolity Dz.U. 2025 poz. 1079, stan prawny 23.07.2025 (`api.sejm.gov.pl/e
 uv run python src/chunk.py
 ```
 
+## API (03.12)
+
+`src/api.py`: `POST /ask`, тело `{"question": "...", "mode": "vector" | "bm25" | "hybrid"}` (pydantic, неверный `mode` → 422 без вызова Claude), ответ с полями `answer()`. Первый запрос после старта ~35 с и до 2–3 ГБ памяти: грузится bge-m3.
+
+```
+uv run fastapi dev src/api.py
+```
+
 ## Решения (16.11)
 
 1. Кусок = ustęp; статья без ustępów идёт целиком.
