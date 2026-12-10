@@ -31,7 +31,7 @@ async def main() -> None:
         if q["id"] in done:
             continue
         r = await answer(q["ru"], prompt=version)
-        row = score(q, r)
+        row = score(q, r) | {k: r[k] for k in ("input_tokens", "output_tokens", "translate_input_tokens", "translate_output_tokens", "seconds")}
         with OUT.open("a") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
         print(q["id"], "gold_cited" if row["gold_cited"] else "MISS", flush=True)

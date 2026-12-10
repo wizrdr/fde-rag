@@ -22,6 +22,11 @@ class AskResponse(BaseModel):
     context: list[str]
     cited: list[str]
     not_retrieved: list[str]
+    input_tokens: int
+    output_tokens: int
+    translate_input_tokens: int
+    translate_output_tokens: int
+    seconds: float
 
 
 @app.get("/")

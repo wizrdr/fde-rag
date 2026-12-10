@@ -2,6 +2,7 @@ import asyncio
 import functools
 import re
 import sys
+import time
 
 from anthropic import AsyncAnthropic
 
@@ -63,23 +64,26 @@ def client() -> AsyncAnthropic:
     return AsyncAnthropic(timeout=30.0, max_retries=2)
 
 
-async def ask_claude(prompt: str) -> str:
+Usage = tuple[int, int]
+
+
+async def ask_claude(prompt: str) -> tuple[str, Usage]:
     msg = await client().messages.create(
         model=ANSWER_MODEL,
         max_tokens=4096,
         messages=[{"role": "user", "content": prompt}],
     )
-    return "".join(b.text for b in msg.content if b.type == "text").strip()
+    return "".join(b.text for b in msg.content if b.type == "text").strip(), (msg.usage.input_tokens, msg.usage.output_tokens)
 
 
-async def to_polish(question: str) -> str:
+async def to_polish(question: str) -> tuple[str, Usage]:
     msg = await client().messages.create(
         model=TRANSLATE_MODEL,
         max_tokens=256,
         thinking={"type": "disabled"},
         messages=[{"role": "user", "content": TRANSLATE.format(question=question)}],
     )
-    return "".join(b.text for b in msg.content if b.type == "text").strip()
+    return "".join(b.text for b in msg.content if b.type == "text").strip(), (msg.usage.input_tokens, msg.usage.output_tokens)
 
 
 def with_neighbors(found: list[dict]) -> list[dict]:
@@ -128,10 +132,11 @@ def retrieve(query: str, k: int, mode: str) -> tuple[list[dict], list[dict]]:
 
 
 async def answer(question: str, k: int = 8, mode: str = "vector", prompt: str = "v2") -> dict:
-    query = await to_polish(question)
+    start = time.perf_counter()
+    query, translate_usage = await to_polish(question)
     found, shown = await asyncio.to_thread(retrieve, query, k, mode)
     context = "\n\n".join(f"[{ref(c)}]\n{c['text']}" for c in shown)
-    text = await ask_claude(PROMPTS[prompt].format(context=context, question=question))
+    text, usage = await ask_claude(PROMPTS[prompt].format(context=context, question=question))
     context_refs = [ref(c) for c in shown]
     cited = citations(text)
     return {
@@ -141,6 +146,11 @@ async def answer(question: str, k: int = 8, mode: str = "vector", prompt: str = 
         "context": context_refs,
         "cited": cited,
         "not_retrieved": [c for c in cited if c not in context_refs],
+        "input_tokens": usage[0],
+        "output_tokens": usage[1],
+        "translate_input_tokens": translate_usage[0],
+        "translate_output_tokens": translate_usage[1],
+        "seconds": round(time.perf_counter() - start, 1),
     }
 
 

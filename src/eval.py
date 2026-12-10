@@ -23,7 +23,7 @@ async def translations(questions: list[dict]) -> dict[str, str]:
     cache = json.loads(TRANSLATIONS.read_text()) if TRANSLATIONS.exists() else {}
     for q in questions:
         if q["ru"] not in cache:
-            cache[q["ru"]] = await to_polish(q["ru"])
+            cache[q["ru"]], _ = await to_polish(q["ru"])
             TRANSLATIONS.write_text(json.dumps(cache, ensure_ascii=False, indent=1))
     return cache
 

@@ -13,6 +13,11 @@ FAKE = {
     "context": ["art. 5"],
     "cited": ["art. 5 ust. 2"],
     "not_retrieved": [],
+    "input_tokens": 1000,
+    "output_tokens": 200,
+    "translate_input_tokens": 50,
+    "translate_output_tokens": 20,
+    "seconds": 1.5,
 }
 
 
