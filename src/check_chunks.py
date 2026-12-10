@@ -3,7 +3,7 @@ import random
 import re
 
 chunks = [json.loads(l) for l in open("data/articles.jsonl")]
-raw_repealed = set()
+raw_repealed: set[str] = set()
 by_art: dict[str, list[str]] = {}
 for c in chunks:
     if c["ust"]:
@@ -11,7 +11,7 @@ for c in chunks:
 
 print("== ustępy с пропуском номера (может быть uchylony или потерянный разрез)")
 for art, usts in by_art.items():
-    nums = sorted({int(re.match(r"\d+", u).group()) for u in usts})
+    nums = sorted({int(re.findall(r"^\d+", u)[0]) for u in usts})
     gaps = [n for n in range(nums[0], nums[-1] + 1) if n not in nums]
     if gaps:
         print(f"  art. {art}: нет ust. {gaps}")

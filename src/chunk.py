@@ -2,6 +2,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from typing import TypedDict
 
 RAW = Path("data/raw/ustawa.txt")
 OUT = Path("data/articles.jsonl")
@@ -14,6 +15,22 @@ FOOTNOTE = re.compile(
     r"^(\d+|[IVXL]+)\)\s+(W brzmieniu|W tym brzmieniu|Wprowadzenie do wyliczenia|Dodan[yae]|Ze zmian|Przez art\.|Uchylon[yae] przez|Utracił|Zmiany|Niniejsza|.*odnośnik)"
 )
 FOOTNOTE_REF = re.compile(r"(?<=\.)\d{1,3}\)(?=\s)")
+
+
+class Article(TypedDict):
+    art: str
+    dzial: str | None
+    rozdzial: str | None
+    text: list[str]
+
+
+class Chunk(TypedDict):
+    art: str
+    ust: str | None
+    version: int
+    dzial: str | None
+    rozdzial: str | None
+    text: str
 
 
 def strip_footnotes(lines: list[str]) -> list[str]:
@@ -36,8 +53,10 @@ def main() -> None:
     start = next(i for i, l in enumerate(lines) if l.strip() == "USTAWA")
     lines = strip_footnotes(lines[start:])
 
-    articles, cur = [], None
-    dzial = rozdzial = None
+    articles: list[Article] = []
+    cur: Article | None = None
+    dzial: str | None = None
+    rozdzial: str | None = None
     title_next = None
     for line in lines:
         s = line.strip()
@@ -55,13 +74,15 @@ def main() -> None:
             title_next = None
             continue
         if m := ART.match(s):
-            cur = {"art": m.group(1), "dzial": dzial, "rozdzial": rozdzial, "text": [s]}
+            cur = Article(art=m.group(1), dzial=dzial, rozdzial=rozdzial, text=[s])
             articles.append(cur)
             continue
         if cur:
             cur["text"].append(s)
 
-    chunks, repealed, seen = [], 0, {}
+    chunks: list[Chunk] = []
+    repealed = 0
+    seen: dict[tuple[str, str | None], int] = {}
     for a in articles:
         for ust, body in split_ustepy(a["text"]):
             if UCHYLONY.fullmatch(body):
@@ -70,7 +91,7 @@ def main() -> None:
             # the act prints some provisions twice: current wording, then the pending amendment
             key = (a["art"], ust)
             seen[key] = seen.get(key, 0) + 1
-            chunks.append({"art": a["art"], "ust": ust, "version": seen[key], "dzial": a["dzial"], "rozdzial": a["rozdzial"], "text": body})
+            chunks.append(Chunk(art=a["art"], ust=ust, version=seen[key], dzial=a["dzial"], rozdzial=a["rozdzial"], text=body))
 
     with OUT.open("w") as f:
         for c in chunks:

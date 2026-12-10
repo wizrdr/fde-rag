@@ -1,5 +1,4 @@
 import json
-import sys
 from pathlib import Path
 
 from answer import to_polish, with_neighbors, with_references
@@ -37,7 +36,7 @@ def ranking(query: str, mode: str) -> list[int]:
     for r in (vector_rank(query, "bge-m3"), bm25_rank(query)):
         for pos, i in enumerate(r[:100]):
             score[i] = score.get(i, 0) + 1 / (RRF_K + pos)
-    return sorted(score, key=score.get, reverse=True)
+    return sorted(score, key=lambda i: score[i], reverse=True)
 
 
 def first_gold_rank(ids: list[int], gold: set[str]) -> int | None:
@@ -99,4 +98,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

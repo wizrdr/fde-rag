@@ -58,7 +58,7 @@ def search(query: str, k: int = 8, mode: str = "hybrid", name: str = "bge-m3") -
         for ranking in (vector_rank(query, name), bm25_rank(query)):
             for pos, i in enumerate(ranking[:100]):
                 score[i] = score.get(i, 0) + 1 / (RRF_K + pos)
-        ids = sorted(score, key=score.get, reverse=True)[:k]
+        ids = sorted(score, key=lambda i: score[i], reverse=True)[:k]
     return [chunks()[i] for i in ids]
 
 
