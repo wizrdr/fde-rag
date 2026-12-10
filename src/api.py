@@ -1,6 +1,8 @@
 from typing import Literal
 
-from fastapi import FastAPI
+import anthropic
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from answer import answer
@@ -27,8 +29,17 @@ def read_root():
     return "Hello, World!"
 
 
+@app.exception_handler(anthropic.APIError)
+async def upstream_error(request: Request, exc: anthropic.APIError) -> JSONResponse:
+    if isinstance(exc, anthropic.APITimeoutError):
+        return JSONResponse({"detail": "Claude timed out"}, status_code=504)
+    if isinstance(exc, anthropic.APIStatusError) and exc.status_code in (429, 503, 529):
+        retry_after = exc.response.headers.get("retry-after", "10")
+        return JSONResponse({"detail": "Claude is busy"}, status_code=503, headers={"Retry-After": retry_after})
+    return JSONResponse({"detail": "Claude request failed"}, status_code=502)
+
+
 @app.post("/ask", response_model=AskResponse)
-def ask(body: AskRequest) -> AskResponse:
-    result = AskResponse(**answer(body.question, mode=body.mode))
-    return result
+async def ask(body: AskRequest) -> AskResponse:
+    return AskResponse(**await answer(body.question, mode=body.mode))
 

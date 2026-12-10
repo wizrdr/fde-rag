@@ -1,3 +1,4 @@
+import asyncio
 import json
 from pathlib import Path
 
@@ -18,11 +19,11 @@ def load_questions() -> list[dict]:
     return [json.loads(l) for l in QUESTIONS.read_text().splitlines() if l.strip()]
 
 
-def translations(questions: list[dict]) -> dict[str, str]:
+async def translations(questions: list[dict]) -> dict[str, str]:
     cache = json.loads(TRANSLATIONS.read_text()) if TRANSLATIONS.exists() else {}
     for q in questions:
         if q["ru"] not in cache:
-            cache[q["ru"]] = to_polish(q["ru"])
+            cache[q["ru"]] = await to_polish(q["ru"])
             TRANSLATIONS.write_text(json.dumps(cache, ensure_ascii=False, indent=1))
     return cache
 
@@ -54,7 +55,7 @@ def in_context(ids: list[int], gold: set[str]) -> bool:
 
 def main() -> None:
     questions = load_questions()
-    tr = translations(questions)
+    tr = asyncio.run(translations(questions))
     questions = [q for q in questions if q["gold"]]
     rows = []
     for q in questions:

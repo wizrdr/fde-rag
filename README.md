@@ -18,11 +18,26 @@ uv run python src/chunk.py
 
 ## API (03.12)
 
-`src/api.py`: `POST /ask`, тело `{"question": "...", "mode": "vector" | "bm25" | "hybrid"}` (pydantic, неверный `mode` → 422 без вызова Claude), ответ с полями `answer()`. Первый запрос после старта ~35 с и до 2–3 ГБ памяти: грузится bge-m3.
+`src/api.py`: `POST /ask`, тело `{"question": "...", "mode": "vector" | "bm25" | "hybrid"}` (pydantic, неверный `mode` → 422 без вызова Claude), ответ с полями `answer()`. Ошибки Claude: 429/503/529 → 503 с `Retry-After`, timeout → 504, прочие → 502. Первый запрос после старта ~35 с и до 2–3 ГБ памяти: грузится bge-m3.
 
 ```
 uv run fastapi dev src/api.py
 ```
+
+## MCP-сервер (10.12)
+
+`src/to_sqlite.py` собирает `data/fde.db` (в git не идёт): таблицы `chunks` (`id` = номер строки в `articles.jsonl` = строка эмбеддингов), `eval_questions`, `eval_answers` (`prompt_version` v1/v2). Пересоздаёт таблицы при каждом запуске.
+
+`src/mcp_server.py` — MCP по stdio, два tool:
+- `search_law(query, k=8, mode="vector")` — `search()` по закону; запрос должен быть по-польски, переводит вызывающая LLM. Claude сервер не вызывает.
+- `get_article(art)` — все ustępy статьи из `data/fde.db`.
+
+```
+uv run python src/to_sqlite.py
+claude mcp add fde-rag -- uv run --directory /path/to/fde-rag python src/mcp_server.py
+```
+
+Первый `search_law` после старта ~5–35 с: грузится bge-m3.
 
 ## Решения (16.11)
 
@@ -37,11 +52,12 @@ uv run fastapi dev src/api.py
 
 - `src/index.py` → `data/emb_bge-m3.npy`: векторы BAAI/bge-m3 (контекст 8192, длинные куски не режем), 1 809 × 1024, ~6 мин на M-чипе. В git не идёт.
 - `src/search.py`: `vector`, `bm25` (стемминг обрезкой слова до 6 букв), `hybrid` (RRF, k=60, топ-100 каждого).
-- `src/answer.py`: вопрос → перевод на польский (`claude -p`, термины закона) → топ-8 (по умолчанию `vector`, режим вторым аргументом) → + соседние ustępy той же статьи → + куски, на которые они ссылаются («art. N ust. M», «ust. M» внутри статьи; один шаг, до 10 ссылок, ссылки на другие акты пропускаются) → `claude -p` (подписка, без ключа) → ответ по-русски с [art. N ust. M]; помечает цитаты не из найденного.
+- `src/answer.py`: вопрос → перевод на польский (Anthropic SDK, `claude-haiku-5-5`, термины закона) → топ-8 (по умолчанию `vector`, режим вторым аргументом) → + соседние ustępy той же статьи → + куски, на которые они ссылаются («art. N ust. M», «ust. M» внутри статьи; один шаг, до 10 ссылок, ссылки на другие акты пропускаются) → Anthropic SDK (`claude-sonnet-5-5`, async, timeout 30 с, 2 ретрая) → ответ по-русски с [art. N ust. M]; помечает цитаты не из найденного.
 
 ```
 uv run python src/index.py bge-m3
 uv run python src/search.py "вопрос" hybrid
+export ANTHROPIC_API_KEY=...  # нужен для answer.py, api.py, eval.py, eval_answers.py
 uv run python src/answer.py "вопрос" [vector|bm25|hybrid]
 ```
 

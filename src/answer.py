@@ -1,6 +1,9 @@
+import asyncio
+import functools
 import re
-import subprocess
 import sys
+
+from anthropic import AsyncAnthropic
 
 from index import ref
 from search import chunks, search
@@ -51,19 +54,32 @@ def citations(text: str) -> list[str]:
     return [f"art. {a}" + (f" ust. {u}" if u else "") for b in BRACKET.findall(text) for a, u in CITE_REF.findall(b)]
 
 
-def ask_claude(prompt: str) -> str:
-    out = subprocess.run(
-        ["claude", "-p", "--output-format", "text"],
-        input=prompt,
-        capture_output=True,
-        text=True,
-        check=True,
+ANSWER_MODEL = "claude-sonnet-5-5"
+TRANSLATE_MODEL = "claude-haiku-5-5"
+
+
+@functools.cache
+def client() -> AsyncAnthropic:
+    return AsyncAnthropic(timeout=30.0, max_retries=2)
+
+
+async def ask_claude(prompt: str) -> str:
+    msg = await client().messages.create(
+        model=ANSWER_MODEL,
+        max_tokens=4096,
+        messages=[{"role": "user", "content": prompt}],
     )
-    return out.stdout.strip()
+    return "".join(b.text for b in msg.content if b.type == "text").strip()
 
 
-def to_polish(question: str) -> str:
-    return ask_claude(TRANSLATE.format(question=question))
+async def to_polish(question: str) -> str:
+    msg = await client().messages.create(
+        model=TRANSLATE_MODEL,
+        max_tokens=256,
+        thinking={"type": "disabled"},
+        messages=[{"role": "user", "content": TRANSLATE.format(question=question)}],
+    )
+    return "".join(b.text for b in msg.content if b.type == "text").strip()
 
 
 def with_neighbors(found: list[dict]) -> list[dict]:
@@ -106,12 +122,16 @@ def with_references(shown: list[dict]) -> list[dict]:
     return [all_chunks[i] for i in sorted(keep)]
 
 
-def answer(question: str, k: int = 8, mode: str = "vector", prompt: str = "v2") -> dict:
-    query = to_polish(question)
+def retrieve(query: str, k: int, mode: str) -> tuple[list[dict], list[dict]]:
     found = search(query, k=k, mode=mode)
-    shown = with_references(with_neighbors(found))
+    return found, with_references(with_neighbors(found))
+
+
+async def answer(question: str, k: int = 8, mode: str = "vector", prompt: str = "v2") -> dict:
+    query = await to_polish(question)
+    found, shown = await asyncio.to_thread(retrieve, query, k, mode)
     context = "\n\n".join(f"[{ref(c)}]\n{c['text']}" for c in shown)
-    text = ask_claude(PROMPTS[prompt].format(context=context, question=question))
+    text = await ask_claude(PROMPTS[prompt].format(context=context, question=question))
     context_refs = [ref(c) for c in shown]
     cited = citations(text)
     return {
@@ -125,7 +145,7 @@ def answer(question: str, k: int = 8, mode: str = "vector", prompt: str = "v2") 
 
 
 if __name__ == "__main__":
-    r = answer(sys.argv[1], mode=sys.argv[2] if len(sys.argv) > 2 else "vector")
+    r = asyncio.run(answer(sys.argv[1], mode=sys.argv[2] if len(sys.argv) > 2 else "vector"))
     print(r["answer"])
     print("\nзапрос:", r["query"])
     print("найдено:", ", ".join(r["retrieved"]))

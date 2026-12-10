@@ -1,3 +1,4 @@
+import asyncio
 import json
 import sys
 from pathlib import Path
@@ -8,7 +9,7 @@ QUESTIONS = Path("eval/questions.jsonl")
 NO_ANSWER = "В найденных статьях ответа нет"
 
 
-def main() -> None:
+async def main() -> None:
     version = sys.argv[1] if len(sys.argv) > 1 else "v2"
     OUT = Path(f"eval/answers-{version}.jsonl")
     done = {json.loads(l)["id"] for l in OUT.read_text().splitlines()} if OUT.exists() else set()
@@ -16,7 +17,7 @@ def main() -> None:
         q = json.loads(line)
         if q["id"] in done:
             continue
-        r = answer(q["ru"], prompt=version)
+        r = await answer(q["ru"], prompt=version)
         gold = set(q["gold"])
         row = {
             "id": q["id"], "question": q["ru"], "gold": q["gold"], "answer": r["answer"],
@@ -33,4 +34,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())
