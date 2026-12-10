@@ -39,6 +39,21 @@ claude mcp add fde-rag -- uv run --directory /path/to/fde-rag python src/mcp_ser
 
 Первый `search_law` после старта ~5–35 с: грузится bge-m3.
 
+## Агент (LangGraph)
+
+`src/agent.py` — та же задача, что `/ask`, но шаги выбирает модель, а не код. Tools — `search_law` и `get_article` из MCP-сервера выше (stdio, клиент `mcp.Client`; `langchain-mcp-adapters` несовместим с `mcp` 2.x).
+
+- Состояние графа — список сообщений.
+- Узел `model`: `claude-sonnet-5-5` с системным промптом из правил PROMPT_V2 + «переведи вопрос на польский сам, ищи другими словами, читай статью через get_article».
+- Ребро после `model`: в ответе есть tool calls → `tools`, нет → `END`.
+- Узел `tools` (`ToolNode`) вызывает MCP-tools и возвращается в `model`.
+- `recursion_limit` 12: не больше ~6 вызовов модели; упёрся — `hit_limit: true`, ответа нет.
+
+```
+uv run python src/agent.py "вопрос"            # ответ, tool calls по порядку, токены, время
+uv run python src/eval_agent.py [--limit N]     # → eval/answers-agent.jsonl, поля как в answers-v2 + tool_calls, токены, секунды
+```
+
 ## Решения (16.11)
 
 1. Кусок = ustęp; статья без ustępów идёт целиком.
