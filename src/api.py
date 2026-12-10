@@ -31,3 +31,4 @@ def read_root():
 def ask(body: AskRequest) -> AskResponse:
     result = AskResponse(**answer(body.question, mode=body.mode))
     return result
+
