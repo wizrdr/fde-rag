@@ -1,7 +1,7 @@
 [project]
 name = "fde-rag"
 version = "0.1.0"
-description = "Add your description here"
+description = "Cited answers about Polish immigration law: RAG, FastAPI, MCP server and a LangGraph agent, with evals"
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.19.0",

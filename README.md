@@ -1,121 +1,99 @@
 # fde-rag
 
-RAG по ustawie o cudzoziemcach: вопрос → статьи → ответ Claude с цитатой статьи. Проба FDE до Gate 0 30.11.
+Answers questions about Polish immigration law with a citation for every claim. People ask in Russian, the law is in Polish, and every answer points to the exact article and paragraph (`art. 195 ust. 1`) it relies on.
 
-## Источник
+The source is the Act on Foreigners (*ustawa o cudzoziemcach*), consolidated text Dz.U. 2025 poz. 1079, legal status as of 23.07.2025. Later amendments are not included, so answers can lag behind the law in force. This is a learning project, not legal advice.
 
-Tekst jednolity Dz.U. 2025 poz. 1079, stan prawny 23.07.2025 (`api.sejm.gov.pl/eli/acts/DU/2025/1079/text.pdf`). Поправки после этой даты (Dz.U. 2025 poz. 1794 и позже) не внесены: ответы могут отставать от действующей редакции.
-
-## Готово (16.11)
-
-- `data/raw/` — PDF и сырой текст (в git не идёт).
-- `src/chunk.py` → `data/articles.jsonl`: 637 статей → 1 809 кусков по ustępам, поля `art`, `ust` (`null`, если ustępów нет), `version`, `dzial`, `rozdzial`, `text`. 37 uchylonych выкинуто, сноски PDF вычищены. В 2 местах закон печатает две редакции одного ustępu (действующую и будущую): `version` 1 и 2.
-- `src/check_chunks.py` — автопроверки разбивки + 10 случайных кусков на глаз.
+## How it works
 
 ```
-uv run python src/chunk.py
+question (ru) → translate to Polish (Haiku) → vector search, top 8
+             → add neighbouring paragraphs of the same article
+             → add paragraphs those ones reference ("art. N ust. M", one hop, up to 10)
+             → answer in Russian with [art. N ust. M] citations (Sonnet)
+             → flag any citation that was not in the retrieved context
 ```
 
-## API (03.12)
+- `src/chunk.py`: splits the PDF text into 1,809 chunks, one per paragraph (*ustęp*). Repealed articles and PDF footnotes are removed.
+- `src/index.py`: BAAI/bge-m3 embeddings. Its 8,192-token context means long chunks are not cut. The largest one is 21k characters.
+- `src/search.py`: `vector`, `bm25` and `hybrid` (reciprocal rank fusion) retrieval.
+- `src/answer.py`: the pipeline above, async Anthropic SDK, 30 s timeout, 2 retries.
+- `src/api.py`: FastAPI, `POST /ask`. A bad `mode` returns 422 without calling Claude. Upstream 429/503/529 map to 503 with `Retry-After`, a timeout to 504.
+- `src/mcp_server.py`: MCP server over stdio with two tools, `search_law` and `get_article`.
+- `src/agent.py`: the same task as a LangGraph agent that calls those MCP tools and decides the steps itself.
 
-`src/api.py`: `POST /ask`, тело `{"question": "...", "mode": "vector" | "bm25" | "hybrid"}` (pydantic, неверный `mode` → 422 без вызова Claude), ответ с полями `answer()`. Ошибки Claude: 429/503/529 → 503 с `Retry-After`, timeout → 504, прочие → 502. Первый запрос после старта ~35 с и до 2–3 ГБ памяти: грузится bge-m3.
+## Evaluation
 
-```
-uv run fastapi dev src/api.py
-```
+31 questions in `eval/questions.jsonl`, each with the gold paragraph(s) checked against the law text:
 
-## MCP-сервер (10.12)
+- 17 about permanent residence for Karta Polaka holders (`karta-polaka`)
+- 7 general ones (`general`)
+- 7 broad questions from a real user (`overview`)
 
-`src/to_sqlite.py` собирает `data/fde.db` (в git не идёт): таблицы `chunks` (`id` = номер строки в `articles.jsonl` = строка эмбеддингов), `eval_questions`, `eval_answers` (`prompt_version` v1/v2). Пересоздаёт таблицы при каждом запуске.
+### Retrieval: is the gold paragraph in the context? (first 24 questions)
 
-`src/mcp_server.py` — MCP по stdio, два tool:
-- `search_law(query, k=8, mode="vector")` — `search()` по закону; запрос должен быть по-польски, переводит вызывающая LLM. Claude сервер не вызывает.
-- `get_article(art)` — все ustępy статьи из `data/fde.db`.
-
-```
-uv run python src/to_sqlite.py
-claude mcp add fde-rag -- uv run --directory /path/to/fde-rag python src/mcp_server.py
-```
-
-Первый `search_law` после старта ~5–35 с: грузится bge-m3.
-
-## Агент (LangGraph)
-
-`src/agent.py` — та же задача, что `/ask`, но шаги выбирает модель, а не код. Tools — `search_law` и `get_article` из MCP-сервера выше (stdio, клиент `mcp.Client`; `langchain-mcp-adapters` несовместим с `mcp` 2.x).
-
-- Состояние графа — список сообщений.
-- Узел `model`: `claude-sonnet-5-5` с системным промптом из правил PROMPT_V2 + «переведи вопрос на польский сам, ищи другими словами, читай статью через get_article».
-- Ребро после `model`: в ответе есть tool calls → `tools`, нет → `END`.
-- Узел `tools` (`ToolNode`) вызывает MCP-tools и возвращается в `model`.
-- `recursion_limit` 12: не больше ~6 вызовов модели; упёрся — `hit_limit: true`, ответа нет.
-
-```
-uv run python src/agent.py "вопрос"            # ответ, tool calls по порядку, токены, время
-uv run python src/eval_agent.py [--limit N]     # → eval/answers-agent.jsonl, поля как в answers-v2 + tool_calls, токены, секунды
-```
-
-## Решения (16.11)
-
-1. Кусок = ustęp; статья без ustępów идёт целиком.
-2. Uchylone выкинуты.
-3. Эмбеддинги: сравнить две многоязычные модели в eval, не больше. Векторы против hybrid (векторы + BM25) — как в плане.
-4. Единица eval: статья + ustęp (`art. 195 ust. 1`).
-
-**Учесть при выборе модели:** медиана куска 300 символов, но около 55 кусков длиннее 2 000 (≈512 токенов); самые большие art. 22 ust. 1 (21 тыс.) и art. 3, словарь определений (17,6 тыс.). Модель с лимитом 512 токенов обрежет их хвост: либо модель с длинным контекстом, либо такие куски дорезать по punktам.
-
-## Готово (21.11)
-
-- `src/index.py` → `data/emb_bge-m3.npy`: векторы BAAI/bge-m3 (контекст 8192, длинные куски не режем), 1 809 × 1024, ~6 мин на M-чипе. В git не идёт.
-- `src/search.py`: `vector`, `bm25` (стемминг обрезкой слова до 6 букв), `hybrid` (RRF, k=60, топ-100 каждого).
-- `src/answer.py`: вопрос → перевод на польский (Anthropic SDK, `claude-haiku-5-5`, термины закона) → топ-8 (по умолчанию `vector`, режим вторым аргументом) → + соседние ustępy той же статьи → + куски, на которые они ссылаются («art. N ust. M», «ust. M» внутри статьи; один шаг, до 10 ссылок, ссылки на другие акты пропускаются) → Anthropic SDK (`claude-sonnet-5-5`, async, timeout 30 с, 2 ретрая) → ответ по-русски с [art. N ust. M]; помечает цитаты не из найденного.
-
-```
-uv run python src/index.py bge-m3
-uv run python src/search.py "вопрос" hybrid
-export ANTHROPIC_API_KEY=...  # нужен для answer.py, api.py, eval.py, eval_answers.py
-uv run python src/answer.py "вопрос" [vector|bm25|hybrid]
-```
-
-## Что видно на первых запросах (21.11)
-
-- Русский вопрос: BM25 пустой (слова не совпадают с польским текстом), hybrid подмешивает мусор (art. 303, art. 1); векторы сами ставят art. 211–212 наверх.
-- Польский вопрос про срок решения по pobyt stały: BM25 ставит art. 210 ust. 1 первым, векторы его не находят, hybrid тоже теряет: RRF поднимает куски, которые средне стоят в обоих списках, выше одиночного первого места.
-- Ответ про LTR UE сверен с art. 212: верный, но без пунктов 1–1c (Niebieska Karta). Полнота, а не выдумка.
-- В тексте остались хвосты сносок вида `1)151)` (сноска после `)`, а не после точки): `FOOTNOTE_REF` в `chunk.py` их не ловит.
-
-- Вопрос про отказ в pobyt stały по Karcie Polaka (21.11): на русском hybrid не нашёл art. 196–197, ответ «нет». После перевода векторы ставят art. 197 ust. 1 первым, BM25 — 163-м (кусок длинный, «Karta Polaka» в нём нет), и hybrid снова его теряет. На одних векторах ответ верный (art. 197 ust. 1, 196 ust. 1, 196 ust. 5), но без связки с art. 195 ust. 1 pkt 9. Поэтому по умолчанию `vector`, пока eval не скажет иначе.
-
-- Документы для pobyt stały по Karcie Polaka (21.11): векторы нашли art. 203 ust. 1 (формуляр), но не ust. 2 (приложения), 22-е место. Починили соседними ustępami. Это сломало вопрос про отказ: в контекст пришёл art. 197 ust. 2 (pkt 3, польское происхождение) без art. 195 ust. 1, и Claude принял pkt 3 за Kartę Polaka (на деле pkt 9) — уверенный неверный ответ. Починили подтягиванием ссылок: art. 197 ust. 2 тянет art. 195 ust. 1. После этого оба ответа верные. Контекст вырос до ~27 тыс. символов.
-- Послабления для Karty Polaka (без срока проживания, без opłaty skarbowej 640 zł) есть только на страницах urzędów, не в ustawie: на такие вопросы система не ответит, пока их нет в базе.
-
-Для eval вс: вопросы на двух языках; сравнить vector / bm25 / hybrid и вариант «перевести вопрос на польский перед BM25».
-
-## Eval (сб 21.11, перенесён с вс)
-
-24 вопроса в `eval/questions.jsonl`: 17 про pobyt stały по Karcie Polaka, 7 общих. У каждого эталонный ustęp, сверен с текстом. Вопросы и эталоны составил Claude, Максим их пока не проверял, а польские формулировки близки к тексту закона. Поэтому цифры по `pl` завышены.
-
-Поиск (`uv run python src/eval.py` → `eval/retrieval.md`), эталон в контексте ответа:
-
-| запрос | vector | bm25 | hybrid |
+| query | vector | bm25 | hybrid |
 |---|---|---|---|
-| ru как есть | 19/24 | 1/24 | 11/24 |
-| ru → pl (Claude) | **23/24** | 15/24 | 21/24 |
-| pl вручную | 22/24 | 20/24 | 20/24 |
+| Russian as asked | 19/24 | 1/24 | 11/24 |
+| translated to Polish by Claude | **23/24** | 15/24 | 21/24 |
+| Polish, written by hand | 22/24 | 20/24 | 20/24 |
 
-- Перевод на польский добавляет 4 вопроса из 24, машинный перевод не хуже ручного.
-- Hybrid хуже чистых векторов во всех трёх вариантах: hit@1 8 против 16 на ru→pl. По умолчанию оставляем `vector`.
-- Единственный промах (#14, потеря карты побыту): art. 232 ust. 1 говорит «dokument, o którym mowa w art. 226 pkt 1–3 i 5», без слов «karta pobytu». Новый тип промаха: термин подставлен ссылкой на перечень, поэтому ни векторы, ни BM25 кусок не находят.
+- Translating the question first adds 4 of 24. The machine translation did as well as the hand-written Polish.
+- Hybrid was worse than plain vectors in every row (hit@1: 8 vs 16 on translated queries). RRF lifts chunks that rank in the middle of both lists above a chunk that is first in only one. The default is `vector`.
+- The one miss (#14, a lost residence card): the right paragraph never says "karta pobytu". It says "the document referred to in art. 226 points 1–3 and 5". Neither vectors nor BM25 can find a term that is only present as a cross-reference.
 
-Ответы (`uv run python src/eval_answers.py` → `eval/answers.jsonl`), режим по умолчанию ru → pl → vector:
+Two fixes came from reading failures, not from metrics. Neighbouring paragraphs fixed a question where the list of required documents sat in the next paragraph. That change broke another answer: the model got `art. 197 ust. 2` without the article it refers to and confidently mixed up two legal grounds. Following references one hop fixed both.
 
-- Эталон процитирован в 23 из 24 ответов. Цитат вне контекста 0, ложных «ответа нет» 0.
-- Сверка с текстом закона (её делал Claude, вердикта Максима пока нет): 23 верных, 1 неполный. В #14 нет срока 3 дня на заявление о потере, а ссылка на art. 251 про аннулирование неточная.
-- Чего eval не покрывает: вопросы вне базы (гражданство, разрешения на работу, meldunek) и вопросы от самого Максима. Следующий шаг — добавить 10 его вопросов и его вердикты.
+### Answers
 
-Вопросы Максима (#25–31, обзорные: виды ВНЖ, визы, супруги, дети, гражданство, работа), вердикты Максима: 5 верных, 2 неполных (#25, #26). Его вывод: нужные статьи система находит, но (1) не хватает данных за пределами ustawy и (2) ответ сухо пересказывает закон, а не отвечает человеку на его вопрос. Добавка Claude к #26: учёба, бизнес и Niebieska Karta в базе есть, но в топ-8 не попали. Для обзорного вопроса нужен другой поиск (по рубрикам rozdziałów или больше кусков), промпт сам этого не исправит.
+- Prompt v1 vs v2 on all 31 questions: the gold paragraph is cited in 29 answers with both prompts, and no answer cites anything outside its context. v1 retold the law. v2 answers the person: a direct answer first, then what to do and under which conditions, then what the law does not cover. The user preferred v2, so it is the default, even though answers got 2.6x longer.
+- Out of scope on purpose: citizenship, work permits and local practice live in other acts or on office websites, so the answer says what the act does not cover and where to look.
 
-Промпт v2 (21.11): прямой ответ первым предложением, дальше «что сделать» и условия, на вопрос «какие бывают» полный список, в конце что не покрыто и куда идти. v1 и v2 на 31 вопросе: эталон процитирован в 29 из 30 у обоих, цитат вне контекста 0. Ответы в 2,6 раза длиннее (694 → 1 810 символов). Подсчёт цитат исправлен: вид `[art. 200 pkt 2]` и несколько статей в одних скобках раньше не засчитывались. Транслит «ужонд» запрещён в промпте. #26 промпт не чинит: учёбы и воссоединения семьи нет в контексте, теперь ответ хотя бы говорит об этом. Вердикт Максима: v2 лучше. Длина для этого пользователя плюс: «тот, кто волнуется, получает полную информацию и сразу инструкцию, это может его успокоить». v2 по умолчанию.
+### Agent vs workflow
 
-## Сб 21.11 и вс 22.11
+Same 31 questions, same Sonnet model, same rules. `src/eval_answers.py` runs the fixed pipeline, `src/eval_agent.py` runs the agent.
 
-Сб: векторы + BM25 по `articles.jsonl`, ответ Claude с цитатой статьи. Вс: 20–30 вопросов с эталонной статьёй (половина про pobyt stały по Karcie Polaka), hit@k и верность цитаты, только векторы против hybrid.
+| | workflow (`/ask`) | agent (LangGraph + MCP) |
+|---|---|---|
+| gold paragraph cited | 29/31 | 29/31 |
+| citations outside context | 0 | 0 |
+| input tokens | 386k | 743k |
+| output tokens | 53k | 41k |
+| total time | 424 s | 395 s |
+| tool calls | – | 118 (3.8 per question) |
+
+Quality is identical. The agent reads about twice as many input tokens because each tool result goes back into the conversation, so it costs about 1.5x more, assuming output tokens cost 5x input tokens. For a task with a known path (translate, search, expand, answer), the fixed pipeline is the better default. The agent earns its cost only when the path really differs from question to question.
+
+## Run it
+
+Python 3.12 and [uv](https://docs.astral.sh/uv/).
+
+```
+uv sync
+export ANTHROPIC_API_KEY=...
+
+uv run python src/chunk.py          # data/raw/ustawa.txt → data/articles.jsonl (output already committed, skip)
+uv run python src/index.py bge-m3   # embeddings → data/emb_bge-m3.npy, ~6 min on an M-series Mac
+
+uv run python src/answer.py "Сколько ждать решения по ПМЖ?"
+uv run fastapi dev src/api.py       # POST /ask {"question": "...", "mode": "vector"}
+
+uv run python src/to_sqlite.py      # data/fde.db for the MCP server
+claude mcp add fde-rag -- uv run --directory /path/to/fde-rag python src/mcp_server.py
+uv run python src/agent.py "Сколько ждать решения по ПМЖ?"
+
+uv run python src/eval.py           # retrieval eval → eval/retrieval.md
+uv run python src/eval_answers.py v2
+uv run python src/eval_agent.py
+
+uv run pytest
+uv run mypy
+```
+
+The first request after start takes 5–35 s and up to 2–3 GB of memory while bge-m3 loads.
+
+## Limitations
+
+- The questions and gold paragraphs were written with Claude's help and then checked against the law text. The Polish versions are close to the law's own wording, so the `pl` retrieval numbers are optimistic.
+- Answer correctness beyond "the gold paragraph is cited" was judged by hand on a small set, not by an automated grader.
+- One act only. Many practical questions need regulations and office guidance that are not in the index.
