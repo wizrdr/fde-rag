@@ -20,7 +20,7 @@ question (ru) → translate to Polish (Haiku) → vector search, top 8
 - `src/answer.py`: the pipeline above, async Anthropic SDK, 30 s timeout, 2 retries.
 - `src/api.py`: FastAPI, `POST /ask`. A bad `mode` returns 422 without calling Claude. Upstream 429/503/529 map to 503 with `Retry-After`, a timeout to 504.
 - `src/mcp_server.py`: MCP server over stdio with two tools, `search_law` and `get_article`.
-- `src/agent.py`: the same task as a LangGraph agent that calls those MCP tools and decides the steps itself.
+- `src/agent.py`: the same task as a LangGraph agent that calls those MCP tools and decides the steps itself. Before answering, it checks its citations against what the tools returned and rewrites the answer once if one is missing.
 
 ## Evaluation
 
@@ -81,7 +81,7 @@ What came out of it:
 - Row 4 is where following references one hop came from (see Retrieval above).
 - Row 1 is the one case where the agent paid off: it answered #14 correctly after 2 searches and 5 `get_article` calls. No search mode of the pipeline finds that paragraph.
 - Row 5 shows the metric undercounts: #30 has no gold paragraph, so "29/31" is really 29 of 30 answerable plus one correct refusal. Next step: score refusals separately.
-- Row 3, next step: check every citation against the refs the tools returned before the answer goes out.
+- Row 3: the agent now checks every citation against the refs the tools returned before it answers. A citation that is not there sends the answer back to the model once, with the bad refs named. In a rerun of all 31 questions (`eval/answers-agent-check.jsonl`) no answer needed the retry: #15 came out right on the first try, so this set does not show the check working on the real model yet. Tests in `tests/test_agent.py` cover it. It costs nothing when the citations are right, because it adds no model call.
 
 ## Run it
 
